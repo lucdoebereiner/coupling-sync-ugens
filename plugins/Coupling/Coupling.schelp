@@ -1,0 +1,322 @@
+CLASS:: Coupling
+SUMMARY:: Adaptive attraction/repulsion for multi-agent coordination
+CATEGORIES:: UGens>Filters>Nonlinear, UGens>Generators>Deterministic
+
+DESCRIPTION::
+Coupling is a stateful UGen that computes forces between a value and multiple targets, enabling:
+
+LIST::
+## Harmonic attraction (snap to octaves and fifths)
+## Niche finding (repel from others to find gaps)
+## Adaptive coupling between parameters
+## Rhythmic coordination (polyrhythms emerge from harmonic coupling)
+::
+
+STRONG::Weights determine behavior:::
+LIST::
+## Positive weight = ATTRACT toward target
+## Negative weight = REPEL from target (niche finding)
+## Zero = ignore this target
+::
+
+STRONG::Domain (coordinate system):::
+LIST::
+## code::\log2:: — Log-frequency space. Distances measured in octaves. Good for pitch (Hz), tempo, rhythm ratios. Doubling/halving is symmetric.
+## code::\linear:: — Linear space. Distances measured directly. Good for pan, amplitude, filter mix, generic 0-1 parameters.
+::
+
+STRONG::Mode (what to couple to):::
+LIST::
+## code::\harmonic:: — Attract/repel to nearest octave or fifth of target. Only meaningful in code::\log2:: domain.
+## code::\absolute:: — Attract/repel to target value directly.
+::
+
+SUBSECTION:: Domain vs Mode
+
+These are independent:
+LIST::
+## strong::Domain:: = the coordinate system for computing distances and movement
+## strong::Mode:: = what counts as the "target" (exact value vs nearest harmonic)
+::
+
+For pitch coupling, use code::domain: \log2::. Then:
+LIST::
+## code::mode: \absolute:: — attract to exact frequency of target
+## code::mode: \harmonic:: — attract to nearest octave/fifth of target
+::
+
+For generic parameters (0-1 range), use code::domain: \linear, mode: \absolute::.
+
+
+CLASSMETHODS::
+
+METHOD:: kr
+
+ARGUMENT:: startVal
+Initial value. The UGen begins here and evolves based on forces.
+
+ARGUMENT:: targets
+Array of target values to couple with. Can be other voices, fixed values, or modulated signals.
+
+ARGUMENT:: weights
+Array of coupling weights, one per target. Positive = attract, negative = repel, zero = ignore.
+
+ARGUMENT:: strength
+Overall force multiplier. Higher = faster movement, stronger coupling.
+
+ARGUMENT:: inertia
+Resistance to change. 0 = instant response. 0.99 = very sluggish. Good range: 0.3-0.8.
+
+ARGUMENT:: mode
+What to couple to. code::\harmonic:: = octaves/fifths. code::\absolute:: = exact value.
+
+ARGUMENT:: domain
+Coordinate system. code::\log2:: = log-frequency (good for Hz). code::\linear:: = linear (good for 0-1 params).
+
+ARGUMENT:: minVal
+Lower bound. Soft spring pushes value back if it goes below.
+
+ARGUMENT:: maxVal
+Upper bound. Soft spring pushes value back if it goes above.
+
+ARGUMENT:: boundStrength
+How strongly bounds push back. Higher = harder bounds.
+
+
+EXAMPLES::
+
+SUBSECTION:: Basic attraction (pitch)
+
+code::
+// Voice follows a moving target
+(
+{
+    var target = LFNoise1.kr(0.2).exprange(200, 800);
+    var follower = Coupling.kr(
+        startVal: 400,
+        targets: [target],
+        weights: [1],
+        strength: 1,
+        inertia: 0.7,
+        mode: \absolute,
+        domain: \log2,    // pitch in Hz
+        minVal: 100,
+        maxVal: 1000
+    );
+    
+    [SinOsc.ar(target) * 0.2,      // target (left)
+     SinOsc.ar(follower) * 0.2]    // follower (right)
+}.play;
+)
+::
+
+
+SUBSECTION:: Harmonic snapping
+
+code::
+// Voice snaps to nearest octave/fifth of fundamental
+(
+{
+    var fundamental = 200;
+    
+    // Random starting point, attracted to harmonics of fundamental
+    var voice = Coupling.kr(
+        startVal: 350,
+        targets: [fundamental],
+        weights: [1],
+        strength: 2,
+        inertia: 0.5,
+        mode: \harmonic,  // snap to octave/fifth
+        domain: \log2,
+        minVal: 100,
+        maxVal: 800
+    );
+    
+    // Should settle on 200, 400, or 300 (fifth = 200 * 3/2)
+    voice.poll(2, "voice freq");
+    
+    [SinOsc.ar(fundamental) * 0.15,
+     SinOsc.ar(voice) * 0.2]
+}.play;
+)
+::
+
+
+SUBSECTION:: Niche finding (repulsion)
+
+code::
+// Voice repelled from two others, finds the gap
+(
+{
+    var voice1 = 200;
+    var voice2 = 400;
+    
+    // Start between them, get pushed to equilibrium
+    var nicheVoice = Coupling.kr(
+        startVal: 350,
+        targets: [voice1, voice2],
+        weights: [-1, -1],   // negative = repel from both
+        strength: 0.5,
+        inertia: 0.6,
+        mode: \harmonic,     // repel from harmonic relationships
+        domain: \log2,
+        minVal: 150,
+        maxVal: 500
+    );
+    
+    nicheVoice.poll(2, "niche");
+    
+    Splay.ar([
+        SinOsc.ar(voice1),
+        SinOsc.ar(nicheVoice),
+        SinOsc.ar(voice2)
+    ]) * 0.15
+}.play;
+)
+::
+
+
+
+SUBSECTION:: Six voices finding harmonic niches
+
+code::
+(
+{
+    var n = 6;
+    var baseFreq = 200;
+    
+    // Start clustered
+    var startFreqs = { |i| baseFreq * (1 + (i * 0.05)) } ! n;
+    
+    var freqs = LocalIn.kr(n, startFreqs);
+    
+    // Each voice repels from all others
+    var newFreqs = n.collect { |i|
+        var others = (0..n-1).reject(_ == i).collect { |j| freqs[j] };
+        
+        Coupling.kr(
+            startVal: startFreqs[i],
+            targets: others,
+            weights: -0.5 ! others.size,  // repel from all
+            strength: 0.3,
+            inertia: 0.7,
+            mode: \harmonic,
+            domain: \log2,
+            minVal: 100,
+            maxVal: 1000
+        )
+    };
+    
+    LocalOut.kr(newFreqs);
+    
+    // Listen: they spread out and find stable niches
+    Splay.ar(newFreqs.collect { |f| SinOsc.ar(f) }) * 0.12
+}.play;
+)
+::
+
+
+SUBSECTION:: Mixed attraction and repulsion
+
+code::
+// Attracted to a leader, repelled from a competitor
+(
+{
+    var leader = 300;
+    var competitor = LFNoise1.kr(0.2).exprange(250, 450);
+    
+    var myVoice = Coupling.kr(
+        startVal: 350,
+        targets: [leader, competitor],
+        weights: [1, -0.5],  // attract to leader, repel from competitor
+        strength: 1,
+        inertia: 0.5,
+        mode: \harmonic,
+        domain: \log2,
+        minVal: 150,
+        maxVal: 600
+    );
+    
+    Splay.ar([
+        SinOsc.ar(leader),
+        SinOsc.ar(myVoice),
+        SinOsc.ar(competitor)
+    ]) * 0.15
+}.play;
+)
+::
+
+
+
+SUBSECTION:: Topology: Ring coupling
+
+code::
+// Each voice couples only to its neighbors
+(
+{
+    var n = 6;
+    var startFreqs = [200, 250, 300, 350, 400, 450];
+    
+    var freqs = LocalIn.kr(n, startFreqs);
+    
+    var newFreqs = n.collect { |i|
+        var leftNeighbor = freqs[(i - 1 + n) % n];
+        var rightNeighbor = freqs[(i + 1) % n];
+        
+        Coupling.kr(
+            startVal: startFreqs[i],
+            targets: [leftNeighbor, rightNeighbor],
+            weights: [0.5, 0.5],  // attract to neighbors only
+            strength: 0.5,
+            inertia: 0.6,
+            mode: \harmonic,
+            domain: \log2,
+            minVal: 100,
+            maxVal: 800
+        )
+    };
+    
+    LocalOut.kr(newFreqs);
+    
+    Splay.ar(newFreqs.collect { |f| SinOsc.ar(f) }) * 0.12
+}.play;
+)
+::
+
+
+SUBSECTION:: Cross-parameter coupling
+
+code::
+// My frequency influences your amplitude
+(
+{
+    var freq1 = Coupling.kr(
+        startVal: 300,
+        targets: [MouseX.kr(200, 600)],
+        weights: [1],
+        strength: 0.8,
+        inertia: 0.5,
+        mode: \absolute,
+        domain: \log2,
+        minVal: 100,
+        maxVal: 1000
+    );
+    
+    // Amplitude coupled to frequency (in linear domain)
+    var amp2 = Coupling.kr(
+        startVal: 0.5,
+        targets: [freq1.explin(100, 1000, 0.1, 0.9)],  // map freq to 0.1-0.9
+        weights: [1],
+        strength: 1,
+        inertia: 0.7,
+        mode: \absolute,
+        domain: \linear,  // amplitude is linear
+        minVal: 0.1,
+        maxVal: 0.9
+    );
+    
+    [SinOsc.ar(freq1) * 0.3,
+     SinOsc.ar(400) * amp2 * 0.5]
+}.play;
+)
+::

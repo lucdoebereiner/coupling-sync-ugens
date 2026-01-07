@@ -1,0 +1,188 @@
+TITLE:: HarmWarp
+SUMMARY:: Harmonic frequency attractor - warps frequency space toward harmonics
+
+DESCRIPTION::
+HarmWarp warps frequency space so that frequencies near harmonic ratios are "attracted" toward them. This creates extended zones around each harmonic where input frequencies get pulled toward the harmonic center.
+
+The effect is similar to pitch quantization but with smooth, controllable transitions rather than hard steps. Think of it as creating "gravitational wells" around each harmonic frequency.
+
+STRONG::How it works::
+
+The algorithm operates in log2 (pitch) space:
+
+NUMBEREDLIST::
+## Builds a grid of all octave-transpositions of harmonics 1 through N within the frequency range
+## For each input frequency, finds the nearest grid point
+## Applies an attraction curve that pulls the frequency toward the harmonic
+## Strength and curve shape control how aggressively frequencies are pulled
+::
+
+CLASSMETHODS::
+
+METHOD:: ar, kr
+
+ARGUMENT:: freq
+Input frequency to warp. Can be audio or control rate. Frequencies outside the grid range pass through unchanged.
+
+ARGUMENT:: fundamental
+Reference fundamental frequency in Hz. All harmonics are calculated relative to this. Default: 440.
+
+ARGUMENT:: n
+Highest harmonic to include in the grid (1-32). Only ODD harmonics are used since even harmonics are octave-equivalent to lower ones. Default: 7.
+
+LIST::
+## n=1: Only octaves (just the fundamental and its octaves)
+## n=3: Adds fifths (harmonic 3)
+## n=5: Adds major thirds (harmonic 5)
+## n=7: Adds minor sevenths (harmonic 7)
+## n=9: Adds major seconds (harmonic 9)
+## n=11: Adds ~tritones (harmonic 11)
+## n=13: Adds ~minor sixths (harmonic 13)
+## n=15: Adds major sevenths (harmonic 15)
+::
+
+Note: Even values behave like the next lower odd value (n=8 is same as n=7).
+
+ARGUMENT:: strength
+Attraction strength from 0 to 1. Default: 0.5.
+LIST::
+## 0.0: No warping (pass-through)
+## 0.3: Gentle pull, mostly affects frequencies very close to harmonics
+## 0.5: Moderate attraction
+## 0.8: Strong pull, frequencies snap toward harmonics
+## 1.0: Maximum attraction, creates flat "plateau" zones
+::
+
+ARGUMENT:: curveType
+Shape of the attraction curve (0-3). Default: 0.
+LIST::
+## 0 - Plateau: Flat zones around harmonics with smooth edges. Good for "quantized" effects while maintaining some smoothness.
+## 1 - Gaussian: Exponential falloff from harmonics. Most natural-sounding, gradual attraction.
+## 2 - Cosine: Raised cosine curve. Smooth and symmetrical.
+## 3 - Quartic: Similar to plateau but with sharper edges. More aggressive snapping.
+::
+
+ARGUMENT:: minFreq
+Minimum frequency for the harmonic grid in Hz. Harmonics below this are not included. Default: 20.
+
+ARGUMENT:: maxFreq
+Maximum frequency for the harmonic grid in Hz. Harmonics above this are not included. Default: 20000.
+
+ARGUMENT:: trig
+Gate/enable signal. Default: 1.
+LIST::
+## trig > 0: Update output every control/audio period (normal operation)
+## trig <= 0: Hold last calculated value (sample-and-hold mode)
+::
+
+For sample-and-hold pitch quantization, set trig to 0 and pulse it with Impulse or Trig when you want updates.
+
+EXAMPLES::
+
+code::
+// =============================================
+// Basic demonstration - visualize the warping
+// =============================================
+
+// Plot the transfer function
+(
+{
+    var freq = Line.ar(100, 1000, 1);
+    var warped = HarmWarp.ar(freq, 200, 4, 0.8, 0);
+    [freq, warped]
+}.plot(1, bounds: Rect(100, 100, 800, 400));
+)
+
+// Compare different curve types
+(
+{
+    var freq = Line.ar(100, 800, 1);
+    [
+        HarmWarp.ar(freq, 200, 4, 0.7, 0), // Plateau
+        HarmWarp.ar(freq, 200, 4, 0.7, 1), // Gaussian
+        HarmWarp.ar(freq, 200, 4, 0.7, 2), // Cosine
+        HarmWarp.ar(freq, 200, 4, 0.7, 3), // Quartic
+    ]
+}.plot(1);
+)
+
+// =============================================
+// Audio examples
+// =============================================
+
+// Swept oscillator with harmonic attraction
+(
+{
+    var sweep = LFSaw.ar(0.2).exprange(100, 800);
+    var warped = HarmWarp.ar(sweep, 200, 6, 0.7, 1);
+    SinOsc.ar([sweep, warped]) * 0.2
+}.play;
+)
+
+// =============================================
+// Pitch quantization with smoothness control
+// =============================================
+
+(
+{
+    // Noisy pitch input (simulating imprecise pitch tracking)
+    var noisyPitch = LFNoise1.ar(5).range(195, 205); // around 200Hz
+    
+    // Quantize to harmonics with different strengths
+    var gentle = HarmWarp.ar(noisyPitch, 100, 8, 0.3, 1);
+    var medium = HarmWarp.ar(noisyPitch, 100, 8, 0.6, 1);
+    var strong = HarmWarp.ar(noisyPitch, 100, 8, 0.9, 1);
+    
+    // Listen to each
+    SelectX.ar(
+        MouseX.kr(0, 2),
+        [SinOsc.ar(gentle), SinOsc.ar(medium), SinOsc.ar(strong)]
+    ) * 0.3
+}.play;
+)
+
+// =============================================
+// Creating inharmonic-to-harmonic morphing
+// =============================================
+
+(
+{
+    // Start with slightly inharmonic partials
+    var fundamental = 200;
+    var partials = [1, 2.02, 3.05, 3.98, 5.03] * fundamental; // slightly detuned
+    
+    var strength = SinOsc.kr(0.1).range(0, 1); // morph over time
+    
+    // Warp each partial toward harmonics
+    var warped = partials.collect { |freq|
+        HarmWarp.kr(freq, fundamental, 7, strength, 1)
+    };
+    
+    // Use the WARPED frequencies (not partials!)
+    Mix(SinOsc.ar(warped) * (1 / partials.size)) * 0.3
+}.play;
+)
+::
+
+SECTION:: Implementation notes
+
+The harmonic grid is built from all octave transpositions of ODD harmonics up to N. Only odd harmonics are used because even harmonics (2, 4, 6, 8...) are octave-equivalent to lower odd harmonics.
+
+For example, with N=7 and a fundamental of 100Hz:
+
+LIST::
+## Harmonic 1: 100, 200, 400, 800... (and 50, 25... downward) — unison/octaves
+## Harmonic 3: 150, 300, 600, 1200... (and 75, 37.5...) — fifths
+## Harmonic 5: 125, 250, 500, 1000... — major thirds  
+## Harmonic 7: 175, 350, 700, 1400... — minor sevenths
+::
+
+This creates 4 distinct pitch classes per octave. The grid is sorted and deduplicated, then used for nearest-neighbor lookup in log2 space.
+
+STRONG::CPU considerations::
+
+LIST::
+## Grid rebuilding happens only when fundamental, n, or frequency range changes
+## Audio-rate processing is efficient (binary search + simple math per sample)
+## For control-rate input with infrequent updates, use triggered mode
+::
